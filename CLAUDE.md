@@ -26,7 +26,8 @@ Linux 9. Its version pins (Neovim, tree-sitter CLI), package lists and formatter
 in `README.md`'s "Manual installation" — change both together. Its whole body runs from `main` on
 the last line so a truncated download can't execute half a script; keep that shape. It must work
 both as `… | bash` (calls sudo itself) and `… | sudo bash`: anything touching the user's home goes
-through `as_user`, anything system-wide through `as_root`.
+through `as_user`, anything system-wide through `as_root`. In a root shell (`sudo -i`) it installs for
+root instead, even though `SUDO_USER` is set there. It must not upgrade packages already installed.
 
 `lazy-lock.json` pins exact plugin commits; commit it whenever `:Lazy` changes versions so the Pi
 stays reproducible.
