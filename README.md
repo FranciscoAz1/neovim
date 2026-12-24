@@ -15,10 +15,11 @@ curl -fsSL https://raw.githubusercontent.com/FranciscoAz1/neovim/main/install.sh
 
 The system-wide parts need root, so `sudo` asks for your password once, right
 at the start. Piping into `sudo bash` instead works just as well: the config
-and plugins still go to the user who called `sudo`, not to root.
+and plugins still go to the user who called `sudo`, not to root. In a root
+shell (`sudo -i`, `su -`) everything is installed for root instead.
 
 Supported: **Debian 12 / Raspberry Pi OS / Ubuntu** (apt) and **Oracle Linux
-9.6** (dnf), on arm64 and x86-64. [`install.sh`](install.sh) does this:
+9** (dnf), on arm64 and x86-64. [`install.sh`](install.sh) does this:
 
 1. Installs the system packages (table below).
 2. Installs Neovim v0.12.4 to `/opt/nvim`, symlinked at `/usr/local/bin/nvim`.
@@ -79,7 +80,7 @@ The script leaves these to you:
   `Ctrl-h/j/k/l` crossing into tmux panes need it. See [tmux](#tmux) for what
   it has to provide.
 
-### Oracle Linux 9.6 notes
+### Oracle Linux 9 notes
 
 - **ripgrep comes from EPEL**, so the script installs `oracle-epel-release-el9`
   first.
@@ -89,6 +90,13 @@ The script leaves these to you:
   (from NodeSource, say), the script installs neither package. Asking dnf for
   the distro `npm` next to a NodeSource `nodejs` fails: that `npm` depends on
   the distro's own Node 16. The same goes for apt.
+- **root doesn't see `/usr/local/bin`.** `sudo` there resets `PATH` to one
+  without it, so `nvim` is "command not found" in a `sudo -i` shell. The script
+  links `nvim` and `tree-sitter` into `/usr/bin` to fix that; by hand it is
+  `sudo ln -s /usr/local/bin/nvim /usr/bin/nvim` (same for `tree-sitter`).
+- **Installed packages are not upgraded.** The script asks dnf only for the
+  ones that are missing. dnf can still raise the version of something a missing
+  package depends on: `gcc-c++` needs a `gcc` of exactly its own version.
 - **glibc is 2.34.** The Neovim v0.12.4 and tree-sitter v0.25.10 release
   binaries need 2.34 at most, so the same pins work; tree-sitter v0.26+ does
   not.
@@ -108,7 +116,7 @@ sudo apt update
 sudo apt install git build-essential curl unzip ripgrep nodejs npm python3-venv tmux
 ```
 
-Oracle Linux 9.6:
+Oracle Linux 9:
 
 ```bash
 sudo dnf install oracle-epel-release-el9
@@ -132,22 +140,23 @@ NodeSource, leave `nodejs npm` out of the install line and skip the
 
 **2. Neovim.** The packaged one is far too old (Debian 12 ships 0.7.2), so
 install a release tarball. v0.12.4 is what this config runs on; it uses APIs
-that don't exist before 0.11. On x86-64 replace `arm64` with `x86_64`.
+that don't exist before 0.11. The first line picks the build for your CPU.
 
 ```bash
-curl -LO https://github.com/neovim/neovim/releases/download/v0.12.4/nvim-linux-arm64.tar.gz
+arch=$(uname -m); [ "$arch" = aarch64 ] && arch=arm64
+curl -LO "https://github.com/neovim/neovim/releases/download/v0.12.4/nvim-linux-$arch.tar.gz"
 sudo rm -rf /opt/nvim && sudo mkdir -p /opt/nvim
-sudo tar -C /opt/nvim --strip-components=1 -xzf nvim-linux-arm64.tar.gz
+sudo tar -C /opt/nvim --strip-components=1 -xzf "nvim-linux-$arch.tar.gz"
 sudo ln -sf /opt/nvim/bin/nvim /usr/local/bin/nvim
 nvim --version
 ```
 
 **3. tree-sitter CLI.** Parsers are compiled locally, which needs the
-`tree-sitter` binary. Pin v0.25.10 — v0.26+ needs glibc 2.39. On x86-64
-replace `arm64` with `x64`.
+`tree-sitter` binary. Pin v0.25.10 — v0.26+ needs glibc 2.39.
 
 ```bash
-curl -L https://github.com/tree-sitter/tree-sitter/releases/download/v0.25.10/tree-sitter-linux-arm64.gz \
+arch=$(uname -m); [ "$arch" = aarch64 ] && arch=arm64 || arch=x64
+curl -L "https://github.com/tree-sitter/tree-sitter/releases/download/v0.25.10/tree-sitter-linux-$arch.gz" \
   | gunzip | sudo tee /usr/local/bin/tree-sitter > /dev/null
 sudo chmod +x /usr/local/bin/tree-sitter
 tree-sitter --version

@@ -10,6 +10,7 @@
 # The system-wide parts (packages, /opt/nvim, /usr/local/bin) need root, so
 # sudo asks for your password once at the start. `... | sudo bash` works too:
 # the config and plugins still go to the user who called sudo, not to root.
+# From a root shell (`sudo -i`, `su -`) everything is installed for root.
 #
 # Environment overrides (put them before `bash`, e.g. `... | SKIP_PACKAGES=1 bash`,
 # or after `sudo`: `... | sudo SKIP_PACKAGES=1 bash`):
@@ -94,29 +95,43 @@ install_packages_apt() {
   say "Installing system packages (apt)"
   as_root apt-get update
   # shellcheck disable=SC2086  # node_pkgs is deliberately split into words
-  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  # --no-upgrade: add what is missing, leave what is already here as it is
+  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-upgrade \
     git build-essential curl unzip ripgrep python3-venv tmux $node_pkgs
 }
 
 install_packages_ol() {
-  local major="${VERSION_ID%%.*}" node_pkgs
+  local major="${VERSION_ID%%.*}" node_pkgs pkg missing=()
   [ "$major" = 9 ] || warn "Only Oracle Linux 9 has been checked; this is $VERSION_ID."
   node_pkgs="$(node_packages)"
 
-  say "Installing system packages (dnf)"
+  # `dnf install` upgrades packages that are already there, which is not this
+  # script's business (least of all on a server), so ask only for missing ones.
+  # curl is left out on purpose: minimal images ship curl-minimal, which
+  # conflicts with the full package. python3 already includes venv.
+  for pkg in git gcc gcc-c++ make unzip tar gzip ripgrep python3 python3-pip tmux $node_pkgs; do
+    rpm -q --quiet "$pkg" || missing+=("$pkg")
+  done
+  if [ "${#missing[@]}" -eq 0 ]; then
+    say "All system packages are already installed"
+    return
+  fi
+
+  say "Installing missing system packages (dnf): ${missing[*]}"
   # ripgrep is only in EPEL
-  as_root dnf install -y "oracle-epel-release-el${major}"
+  case " ${missing[*]} " in
+    *" ripgrep "*)
+      rpm -q --quiet "oracle-epel-release-el${major}" ||
+        as_root dnf install -y "oracle-epel-release-el${major}"
+      ;;
+  esac
   # The default nodejs is 16, too old for the language servers Mason installs.
   # Leave an existing node alone: switching module streams under it would fail.
   if [ -n "$node_pkgs" ] && ! command -v node >/dev/null 2>&1; then
     as_root dnf module enable -y "nodejs:${NODEJS_STREAM}" ||
       warn "Could not enable the nodejs:${NODEJS_STREAM} module; using whichever stream is active."
   fi
-  # curl is left out on purpose: minimal images ship curl-minimal, which
-  # conflicts with the full package. python3 already includes venv.
-  # shellcheck disable=SC2086  # node_pkgs is deliberately split into words
-  as_root dnf install -y \
-    git gcc gcc-c++ make unzip tar gzip ripgrep python3 python3-pip tmux $node_pkgs
+  as_root dnf install -y "${missing[@]}"
 }
 
 install_packages() {
@@ -184,6 +199,28 @@ install_tree_sitter() {
     die "tree-sitter $TREE_SITTER_VERSION does not run on this system (glibc too old?)."
   as_root mkdir -p "$BIN_DIR"
   as_root install -m 0755 "$TMP/tree-sitter" "$BIN_DIR/tree-sitter"
+}
+
+# On Oracle Linux, root's PATH under sudo has no $BIN_DIR, so `nvim` would be
+# "command not found" in a `sudo -i` shell and for `sudo nvim`. Where that is
+# the case, link the tools into /usr/bin, which is on every PATH.
+link_for_root() {
+  local tool link
+  case ":$ROOT_PATH:" in
+    *":$BIN_DIR:"*) return ;;
+  esac
+  for tool in nvim tree-sitter; do
+    link="/usr/bin/$tool"
+    [ -x "$BIN_DIR/$tool" ] || continue
+    if [ "$(readlink "$link" || true)" = "$BIN_DIR/$tool" ]; then
+      continue
+    elif [ -e "$link" ] || [ -L "$link" ]; then
+      warn "$link exists and is not from this script; root will run that one instead of $BIN_DIR/$tool."
+    else
+      say "Linking $link, because root's PATH does not include $BIN_DIR"
+      as_root ln -s "$BIN_DIR/$tool" "$link"
+    fi
+  done
 }
 
 install_config() {
@@ -262,17 +299,26 @@ main() {
     need sudo
     say "Root is needed for the system packages, $NVIM_PREFIX and $BIN_DIR — sudo may ask for your password"
     sudo -v || die "Could not get root through sudo. Is $(id -un) allowed to use it?"
-  elif [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
-    # Started as `sudo bash`: root for the system parts, the caller for the rest
+  elif [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] &&
+    [ "$(cat "/proc/$PPID/comm" 2>/dev/null)" = sudo ]; then
+    # Started as `sudo bash`: root for the system parts, the caller for the rest.
+    # SUDO_USER alone does not tell: it is also set in a `sudo -i` shell, where
+    # the person is working as root and wants Neovim there. Only in the first
+    # case is sudo itself our parent process.
     TARGET_USER="$SUDO_USER"
     target_home="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
     [ -n "$target_home" ] || die "Cannot find the home directory of '$TARGET_USER'."
     CONFIG_HOME="$target_home/.config"
     say "Running under sudo: the config and plugins are installed for $TARGET_USER"
+  else
+    say "Root shell: the config and plugins are installed for root"
   fi
 
   # A root shell's PATH can lack $BIN_DIR (sudo's secure_path on Oracle Linux
   # does), which would hide the nvim and tree-sitter this script installs.
+  # Remember what root's PATH was, for link_for_root.
+  # shellcheck disable=SC2016  # $PATH is for the inner shell to expand
+  ROOT_PATH="$(as_root sh -c 'printf %s "$PATH"')"
   case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
     *) PATH="$BIN_DIR:$PATH" ;;
@@ -286,6 +332,7 @@ main() {
   need curl git tar gunzip
   install_neovim
   install_tree_sitter
+  link_for_root
   install_config
   bootstrap
 
