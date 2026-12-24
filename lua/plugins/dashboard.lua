@@ -143,6 +143,8 @@ return {
           { icon = " ", key = "g", desc = "Grep", action = ":Telescope live_grep" },
           { icon = " ", key = "r", desc = "Recent files", action = ":Telescope oldfiles" },
           { icon = " ", key = "n", desc = "New file", action = ":ene | startinsert" },
+          { icon = "󰚩 ", key = "a", desc = "Claude Code", action = ":ClaudeCode" },
+          { icon = "󰒋 ", key = "v", desc = "This machine", action = function() require("config.vm").status() end },
           { icon = " ", key = "c", desc = "Config", action = open_config },
           { icon = "󰒲 ", key = "u", desc = "Update plugins", action = ":Lazy sync" },
           { icon = " ", key = "M", desc = "Mason", action = ":Mason" },

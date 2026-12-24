@@ -1,4 +1,4 @@
-# Neovim setup (Raspberry Pi)
+# Neovim setup (Raspberry Pi and Oracle Linux VMs)
 
 Leader key is **Space**. Press `<Space>` and pause — which-key shows what's available.
 
@@ -25,13 +25,38 @@ Supported: **Debian 12 / Raspberry Pi OS / Ubuntu** (apt) and **Oracle Linux
 3. Installs the tree-sitter CLI v0.25.10 to `/usr/local/bin`.
 4. Clones this repo to `~/.config/nvim`. An existing config is moved to
    `~/.config/nvim.bak.<timestamp>` first — nothing is deleted.
-5. Starts Neovim headless to install every plugin at the commit pinned in
-   `lazy-lock.json`, then the formatters (prettier, stylua, ruff) through Mason.
+5. Installs lazygit v0.68.0 to `/usr/local/bin` and the `claude` CLI to
+   `~/.local`, unless you have them, and links `~/.tmux.conf` to this repo's
+   [`tmux.conf`](tmux.conf), unless you have a tmux config of your own.
+6. Starts Neovim headless to install every plugin at the commit pinned in
+   `lazy-lock.json`, then the tree-sitter parsers, the language servers and the
+   formatters — and waits for them, so the first real launch is ready to use.
 
-It is safe to run again: steps that are already done are skipped, and a config
-that is already this repo is fast-forwarded instead of re-cloned.
+**To update, run the same command again.** Steps that are already done are
+skipped, and a config that is already this repo is fast-forwarded instead of
+re-cloned.
 
-To read it before running it:
+### Uninstalling
+
+```bash
+bash ~/.config/nvim/install.sh uninstall
+```
+
+It lists what it is going to do and asks first. `--dry-run` only lists,
+`--yes` doesn't ask. If the clone is already gone:
+`curl -fsSL https://raw.githubusercontent.com/FranciscoAz1/neovim/main/install.sh | bash -s -- uninstall`
+
+- **Only what the installer added is removed.** It keeps a record of that in
+  `~/.local/state/nvim-config-install/record`.
+- **The config you had before comes back**, if there was one.
+- **Changes of yours that are not on GitHub are kept**: the clone is then moved
+  to `~/.config/nvim.removed.<timestamp>` instead of deleted.
+- **Undo history, recent files and harpoon lists stay**, unless you add
+  `--purge`.
+- **System packages stay** (git, gcc, tmux, …), since other things may use
+  them. The ones the installer added are listed at the end.
+
+To read the script before running it:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/FranciscoAz1/neovim/main/install.sh
@@ -47,37 +72,23 @@ after `sudo`: `… | sudo SKIP_PACKAGES=1 bash`):
 | `NVIM_VERSION`        | Neovim release tag (default `v0.12.4`)                  |
 | `TREE_SITTER_VERSION` | tree-sitter CLI release tag (default `v0.25.10`)        |
 | `NODEJS_STREAM`       | Oracle Linux only: nodejs module stream (default `22`)  |
+| `LAZYGIT_VERSION`     | lazygit release tag (default `v0.68.0`)                 |
 | `NVIM_CONFIG_REPO`    | clone the config from another URL, such as a fork       |
 | `NVIM_CONFIG_BRANCH`  | check out a branch other than the default               |
 | `SKIP_PACKAGES=1`     | don't touch apt/dnf                                     |
-| `SKIP_BOOTSTRAP=1`    | don't start Neovim to install plugins and formatters    |
+| `SKIP_EXTRAS=1`       | no lazygit, `claude` CLI or `~/.tmux.conf`              |
+| `SKIP_BOOTSTRAP=1`    | don't start Neovim to install plugins, parsers and so on |
 
 ### After the script
 
-Run `nvim`. Two things still happen on that first interactive launch, so let it
-finish before judging it:
+Run `nvim`, and `:checkhealth config` to see whether anything is missing.
+Parsers and language servers that failed to install are retried by Neovim
+itself. The script leaves these to you:
 
-- **Tree-sitter parsers** compile in the background. Allow several minutes on
-  a Pi.
-- **Language servers** — Mason installs them the first time you open a file,
-  not at startup. Watch progress in `:Mason`.
-
-Then `:checkhealth` shows what, if anything, is still missing.
-
-The script leaves these to you:
-
-- **lazygit** — `<leader>gg` runs it. Take the `Linux_arm64` (or
-  `Linux_x86_64`) tarball from its
-  [releases page](https://github.com/jesseduffield/lazygit/releases) if your
-  package manager doesn't carry it, and put the binary on `PATH`.
-- **Claude Code** — `<leader>cc` and friends need the `claude` CLI on `PATH`.
+- **Logging in to Claude** — it asks the first time you press `<leader>aa`.
 - **Nerd Font** — icons need one in the terminal _you are typing at_ (the
   local machine when over SSH). Without one, set
   `vim.g.have_nerd_font = false` in `init.lua`.
-- **tmux config** — `~/.tmux.conf` is not part of this repo. Neovim works
-  without it; the mirrored `prefix` keys, the `prefix ?` cheatsheet and
-  `Ctrl-h/j/k/l` crossing into tmux panes need it. See [tmux](#tmux) for what
-  it has to provide.
 
 ### Oracle Linux 9.6 notes
 
@@ -92,10 +103,18 @@ The script leaves these to you:
 - **glibc is 2.34.** The Neovim v0.12.4 and tree-sitter v0.25.10 release
   binaries need 2.34 at most, so the same pins work; tree-sitter v0.26+ does
   not.
-- **tmux is 3.2a**, below the 3.3 the tmux setup here assumes.
-  `allow-passthrough` doesn't exist before 3.3, so that line has to come out
-  of `~/.tmux.conf`. Whether yanks still reach your local clipboard through
-  tmux without it has not been tried.
+- **tmux is 3.2a**, without the `allow-passthrough` option of 3.3. This repo's
+  `tmux.conf` skips it there; yanks go through `set-clipboard` instead.
+- **Small shapes run out of memory.** On a VM with 1 GB, `dnf` or a language
+  server can end in `Killed`. The installer warns below 1.8 GB of memory and
+  swap together, and parsers and language servers are installed one by one when
+  memory is short. Adding swap is what really helps:
+
+  ```bash
+  sudo dd if=/dev/zero of=/swapfile2 bs=1M count=2048
+  sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 && sudo swapon /swapfile2
+  echo '/swapfile2 none swap defaults 0 0' | sudo tee -a /etc/fstab
+  ```
 
 ### Manual installation
 
@@ -113,7 +132,7 @@ Oracle Linux 9.6:
 ```bash
 sudo dnf install oracle-epel-release-el9
 sudo dnf module enable nodejs:22
-sudo dnf install git gcc gcc-c++ make unzip tar gzip ripgrep nodejs npm python3 python3-pip tmux
+sudo dnf install git gcc gcc-c++ make unzip tar gzip ripgrep nodejs npm python3 python3-pip tmux procps-ng iproute
 ```
 
 If `node` and `npm` are already installed from somewhere else, such as
@@ -128,6 +147,7 @@ NodeSource, leave `nodejs npm` out of the install line and skip the
 | `ripgrep`                               | `<leader>fg` / `<leader>fw` grep and `<leader>fR` search-replace |
 | `nodejs`, `npm`                         | most language servers (ts_ls, pyright, eslint, …) and prettier   |
 | `python3-venv` / `python3 python3-pip`  | Mason's install of ruff                                          |
+| `procps-ng`, `iproute`                  | the machine status page (`<leader>vv`)                           |
 | `tmux`                                  | optional — sessions that survive a dropped SSH link              |
 
 **2. Neovim.** The packaged one is far too old (Debian 12 ships 0.7.2), so
@@ -169,28 +189,36 @@ nvim
 On Windows the target directory is `%LOCALAPPDATA%\nvim`, and the script does
 not apply.
 
-**5. Formatters.** These are _not_ in the config's auto-install list. Once,
-from inside Neovim:
+**5. Parsers, language servers and formatters.**
 
-```vim
-:MasonInstall prettier stylua ruff
+```bash
+nvim --headless "+lua require('config.bootstrap').run()" +qa
 ```
+
+**6. Optional.** [lazygit](https://github.com/jesseduffield/lazygit/releases)
+on `PATH`; `npm install -g --prefix ~/.local @anthropic-ai/claude-code`; and
+`ln -s ~/.config/nvim/tmux.conf ~/.tmux.conf`.
 
 ## Layout
 
 ```
 ~/.config/nvim/
   init.lua                   options + keymaps + plugin bootstrap
-  install.sh                 one-command installer (see Installation)
+  install.sh                 installs, updates and uninstalls (see Installation)
+  tmux.conf                  tmux, keyed to match; ~/.tmux.conf links here
   cheatsheet.md              the <leader>? / prefix ? page — edit it, both views update
   lua/config/options.lua     editor settings, clipboard
   lua/config/keymaps.lua     global keymaps
   lua/config/windows.lua     splits, window management, terminal splits
+  lua/config/vm.lua          <leader>v…: services, logs, updates, containers
+  lua/config/ai.lua          prompts handed to Claude
+  lua/config/bootstrap.lua   what the installer runs headless
+  lua/config/health.lua      :checkhealth config
+  lua/plugins/ai.lua         Claude Code
   lua/plugins/dashboard.lua  start screen, recent places
   lua/config/cheatsheet.lua  the <leader>? popup
   lua/config/lazy.lua        plugin manager bootstrap
   lua/plugins/*.lua          one file per concern; add a file to add plugins
-~/.tmux.conf                 tmux, keyed to match everything above
 ```
 
 ## Start screen
@@ -201,7 +229,8 @@ Opening `nvim` with no file shows a dashboard (snacks.nvim,
 - **Recent places** — directories you started nvim in or `:cd`'d to (kept in
   `stdpath("state")/recent_dirs.json`), topped up with git roots of recent
   files. Picking one (number keys) `cd`s there and opens the file finder.
-- **Recent files**, plus keys for find `f`, grep `g`, new `n`, config `c`,
+- **Recent files**, plus keys for find `f`, grep `g`, new `n`, Claude `a`,
+  this machine `v`, config `c`,
   update plugins `u` (`:Lazy sync`), Mason `M`, health check `h`,
   errors / `:messages` `e`, log files `l` (nvim, LSP, Mason, conform…), quit `q`.
 
@@ -336,10 +365,49 @@ directories.
 | `<leader>cs` | Document symbols                               |
 | `<leader>e`  | Show line diagnostic                           |
 | `<leader>xx` | Diagnostics panel                              |
-| `<leader>cc` | Toggle Claude Code terminal                    |
-| `<leader>cC` | Toggle Claude Code, resuming last conversation |
-| `<leader>cR` | Toggle Claude Code with conversation picker    |
-| `<leader>cV` | Toggle Claude Code with verbose output         |
+
+### AI (Claude Code)
+
+[claudecode.nvim](https://github.com/coder/claudecode.nvim) connects Neovim to
+the `claude` CLI the way the VS Code extension does: Claude sees the file you
+have open, your selection and the diagnostics, and its edits open as a diff in
+a tab of their own. You can change the proposed text before accepting it.
+
+| Key                         | Action                                             |
+| --------------------------- | -------------------------------------------------- |
+| `<leader>aa` / `Ctrl-,`     | Show / hide Claude                                 |
+| `<leader>af`                | Focus Claude                                       |
+| `<leader>as`                | Give it the selection (or, in oil, the entry)      |
+| `<leader>ab`                | Give it this file                                  |
+| `<leader>ax`                | Ask it to fix this file's diagnostics              |
+| `<leader>ay` / `<leader>an` | Accept (yes) / reject (no) the change in the diff  |
+| `<leader>ac` / `<leader>ar` | Continue the last conversation / pick one          |
+| `<leader>am`                | Choose the model                                   |
+
+`<leader>cc`, `cC`, `cR` and `cV` (toggle, continue, resume, verbose) still
+work. Files Claude changes on disk are reloaded by themselves; a buffer with
+unsaved changes is never overwritten. `<leader>ax` and "Ask Claude about it" in
+the services menu type the prompt but don't send it — you press Enter.
+
+### The machine (VM)
+
+| Key          | Action                                                              |
+| ------------ | ------------------------------------------------------------------- |
+| `<leader>vv` | Status: memory, disk, failed services, open ports, reboot needed    |
+| `<leader>vs` | Services: status, log, unit file, restart/stop/enable…, ask Claude  |
+| `<leader>vl` | Follow the system log                                               |
+| `<leader>ve` | Errors since boot                                                   |
+| `<leader>vc` | Containers (podman or docker): log, shell, restart, stop            |
+| `<leader>vt` | Processes (btop, htop or top)                                       |
+| `<leader>vu` | System updates (dnf or apt)                                         |
+| `<leader>vf` | Firewall rules                                                      |
+| `<leader>vw` | Write this file as root, for `/etc` and the like (also `:SudoWrite`) |
+
+Anything that changes the machine asks first, with No as the default, and
+`sudo` asks for its password in the window that opens. Stopping or restarting
+`sshd`, the network or the firewall comes with an extra warning. When a command
+has finished, `q` closes its window; while it runs, `<Esc><Esc>` then `q` stops
+it.
 
 ### Git
 
@@ -365,7 +433,8 @@ directories.
 
 ## tmux
 
-`~/.tmux.conf` is keyed to match everything above, so splitting and closing is
+`~/.tmux.conf` ([`tmux.conf`](tmux.conf) in this repo, unless you use your own)
+is keyed to match everything above, so splitting and closing is
 the same motion whether the box you're looking at is a Neovim window or a tmux
 pane. The point of adding tmux on top of Neovim's own splits is that a tmux
 session **survives disconnection** — over SSH to a Pi that matters, since a
@@ -431,7 +500,9 @@ than wrapping to the far side.
 - `:Lazy` — plugin manager (`U` updates, `x` cleans removed plugins)
 - `:Mason` — install more language servers
 - `:checkhealth` — diagnose problems
-- `:TSInstall <lang>` / `:TSInstallAll` — tree-sitter parsers
+- `:checkhealth config` — just this setup: tools, parsers, memory, disk
+- `:TSInstall <lang>` / `:TSInstallMissing` / `:TSInstallAll` — tree-sitter parsers
+- `<leader>xn` — notifications that have gone by
 
 Installed language servers: **lua_ls, pyright, bashls, jsonls, ts_ls, eslint,
 html, cssls**. Formatters: **prettier, stylua, ruff**.
