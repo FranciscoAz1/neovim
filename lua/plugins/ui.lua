@@ -11,6 +11,28 @@ return {
     end,
   },
 
+  -- Messages, prompts and menus. snacks.nvim is already here for the dashboard
+  -- (lua/plugins/dashboard.lua); lazy.nvim merges the two specs.
+  {
+    "folke/snacks.nvim",
+    keys = {
+      {
+        "<leader>xn",
+        function()
+          Snacks.notifier.show_history()
+        end,
+        desc = "Past notifications",
+      },
+    },
+    opts = {
+      notifier = { enabled = true, timeout = 4000 },
+      input = { enabled = true }, -- rename and other one-line prompts, in a box
+      picker = { enabled = true, ui_select = true }, -- code actions and other menus; Telescope still finds files
+      bigfile = { enabled = true }, -- no LSP or highlighting on files over 1.5 MB, such as logs
+      quickfile = { enabled = true }, -- show `nvim some/file` before the plugins load
+    },
+  },
+
   -- Icons (needs a Nerd Font in your terminal)
   {
     "nvim-tree/nvim-web-devicons",
@@ -31,7 +53,32 @@ return {
         globalstatus = true,
       },
       sections = {
+        -- Over SSH, say which machine this is: with a few of them open,
+        -- every terminal looks the same
+        lualine_a = {
+          "mode",
+          {
+            function()
+              return vim.fn.hostname():match("^[^.]+") or ""
+            end,
+            cond = function()
+              return (vim.env.SSH_CONNECTION or vim.env.SSH_TTY or "") ~= ""
+            end,
+          },
+        },
         lualine_c = { { "filename", path = 1 } },
+        lualine_x = {
+          {
+            function()
+              return "rec @" .. vim.fn.reg_recording()
+            end,
+            cond = function()
+              return vim.fn.reg_recording() ~= ""
+            end,
+          },
+          "lsp_status",
+          "filetype",
+        },
       },
     },
   },
@@ -57,6 +104,8 @@ return {
     opts = {
       preset = "helix",
       spec = {
+        { "<leader>a", group = "ai (claude)", mode = { "n", "x" } },
+        { "<leader>v", group = "machine (vm)" },
         { "<leader>f", group = "find" },
         { "<leader>g", group = "git" },
         { "<leader>c", group = "code" },

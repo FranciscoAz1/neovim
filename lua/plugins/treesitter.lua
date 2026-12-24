@@ -3,7 +3,14 @@
 return {
   "nvim-treesitter/nvim-treesitter",
   branch = "main",
-  build = ":TSUpdate",
+  -- What :TSUpdate does, minus its default of 100 compilers at a time
+  build = function()
+    local machine = require("config.machine")
+    local task = require("nvim-treesitter").update(nil, { summary = true, max_jobs = machine.jobs() })
+    if not machine.has_ui() then
+      task:wait(60 * 60 * 1000) -- headless Neovim would quit under it
+    end
+  end,
   lazy = false,
   config = function()
     -- Parser sources are single generated C files of 3 MB+; GCC at the default
@@ -16,47 +23,6 @@ return {
 
     require("nvim-treesitter").setup({})
 
-    local parsers = {
-      "bash",
-      "c",
-      "cpp",
-      "css",
-      "diff",
-      "git_config",
-      "gitcommit",
-      "gitignore",
-      "html",
-      "javascript",
-      "json",
-      "lua",
-      "luadoc",
-      "make",
-      "markdown",
-      "markdown_inline",
-      "python",
-      "query",
-      "regex",
-      "toml",
-      "tsx",
-      "typescript",
-      "vim",
-      "vimdoc",
-      "yaml",
-    }
-
-    -- Only compile parsers that are genuinely missing. The runtime-file check
-    -- also catches the ones Neovim bundles (c, lua, markdown, query, vim,
-    -- vimdoc), so we never rebuild those. Without this guard a parser that
-    -- fails to build would be retried on every single startup.
-    -- `.*` rather than `.so`: on Windows parsers (including the bundled ones)
-    -- are `.dll`, and a `.so`-only check would try to rebuild all of them.
-    local missing = {}
-    for _, lang in ipairs(parsers) do
-      if #vim.api.nvim_get_runtime_file("parser/" .. lang .. ".*", false) == 0 then
-        table.insert(missing, lang)
-      end
-    end
-
     -- Building parsers needs the tree-sitter CLI. mason.nvim only adds its bin
     -- dir to PATH once it loads (with LSP, later than this), so add it here too
     -- so a Mason-installed tree-sitter-cli is found at startup.
@@ -66,48 +32,22 @@ return {
       vim.env.PATH = mason_bin .. sep .. vim.env.PATH
     end
 
-    -- Returns nil if the tree-sitter CLI runs, else a short reason. Being on
-    -- PATH isn't enough: prebuilt releases need a recent glibc (v0.26+ wants
-    -- 2.39) and on older distros the binary exists but can't start.
-    local function cli_problem()
-      if vim.fn.executable("tree-sitter") ~= 1 then
-        return "not found"
-      end
-      local ok, res = pcall(function()
-        return vim.system({ "tree-sitter", "--version" }, { text = true }):wait(5000)
-      end)
-      if ok and res.code == 0 then
-        return nil
-      end
-      local err = ok and (res.stderr or "") or tostring(res)
-      return "won't run: " .. (vim.split(vim.trim(err), "\n")[1] or "unknown error")
+    -- The parser list and the install logic live in lua/config/parsers.lua.
+    -- Headless runs are left out: they quit long before a build finishes, and
+    -- the installer calls lua/config/bootstrap.lua, which waits.
+    local parsers = require("config.parsers")
+    if require("config.machine").has_ui() then
+      parsers.install_missing()
     end
 
-    if #missing > 0 then
-      local problem = cli_problem()
-      if not problem then
-        require("nvim-treesitter").install(missing)
-      else
-        -- Without a working CLI every build fails. Warn once instead of
-        -- spamming one error per parser on every startup.
-        local hint = "Install it (e.g. :MasonInstall tree-sitter-cli) plus a C compiler, then restart."
-        if problem:find("GLIBC", 1, true) then
-          hint = "The prebuilt binary needs a newer glibc than this system has. Build it locally"
-            .. " with `cargo install --locked tree-sitter-cli` (and remove any Mason copy), then restart."
-        end
-        vim.schedule(function()
-          vim.notify(
-            "tree-sitter CLI " .. problem .. "\nSkipping install of: " .. table.concat(missing, ", ") .. "\n" .. hint,
-            vim.log.levels.WARN
-          )
-        end)
-      end
-    end
+    vim.api.nvim_create_user_command("TSInstallMissing", function()
+      parsers.install_missing()
+    end, { desc = "Install the configured tree-sitter parsers that are missing" })
 
     -- Rebuild everything on demand after an update
-    vim.api.nvim_create_user_command("TSInstallAll", function()
-      require("nvim-treesitter").install(parsers, { force = true })
-    end, { desc = "Reinstall all configured tree-sitter parsers" })
+    vim.api.nvim_create_user_command("TSInstallAll", parsers.reinstall_all, {
+      desc = "Reinstall all configured tree-sitter parsers",
+    })
 
     -- On the main branch, highlighting is opt-in per buffer.
     vim.api.nvim_create_autocmd("FileType", {

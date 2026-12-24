@@ -32,6 +32,28 @@ opt.undofile = true
 opt.swapfile = false
 opt.backup = false
 opt.confirm = true
+opt.autoread = true
+
+-- Pick up files changed by something else — Claude, git, a shell in a split —
+-- without being asked. Neovim only looks on a few occasions by itself. Buffers
+-- with unsaved changes are never overwritten; those still get a warning.
+vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter", "CursorHold", "TermLeave" }, {
+  desc = "Reload files changed on disk",
+  group = vim.api.nvim_create_augroup("auto-reload", { clear = true }),
+  callback = function()
+    if vim.bo.buftype == "" and vim.fn.getcmdwintype() == "" and vim.fn.mode() ~= "c" then
+      vim.cmd("silent! checktime")
+    end
+  end,
+})
+
+-- The Claude CLI installs to ~/.local/bin, which a login shell has on PATH but
+-- a Neovim started by tmux, cron or a desktop launcher may not
+local user_bin = vim.fn.expand("~/.local/bin")
+if vim.fn.has("win32") == 0 and vim.fn.isdirectory(user_bin) == 1
+  and not (":" .. vim.env.PATH .. ":"):find(":" .. user_bin .. ":", 1, true) then
+  vim.env.PATH = vim.env.PATH .. ":" .. user_bin
+end
 
 -- Performance (matters on a Pi)
 opt.updatetime = 250

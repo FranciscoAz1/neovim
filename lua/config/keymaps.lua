@@ -19,7 +19,10 @@ map("n", "<C-Right>", "<cmd>vertical resize +2<CR>", { desc = "Widen window" })
 -- Buffers (VS Code-ish tab cycling)
 map("n", "<S-h>", "<cmd>bprevious<CR>", { desc = "Previous buffer" })
 map("n", "<S-l>", "<cmd>bnext<CR>", { desc = "Next buffer" })
-map("n", "<leader>bd", "<cmd>bdelete<CR>", { desc = "Delete buffer" })
+-- Snacks' version keeps the split open; :bdelete would close it with the buffer
+map("n", "<leader>bd", function()
+  Snacks.bufdelete()
+end, { desc = "Delete buffer" })
 
 -- Move selected lines (Alt+Up/Down like VS Code)
 map("v", "<A-j>", ":m '>+1<CR>gv=gv", { desc = "Move selection down" })
@@ -56,16 +59,5 @@ map("n", "<leader>q", vim.diagnostic.setloclist, { desc = "Diagnostics to loclis
 
 -- lazygit in a full-screen terminal tab (no plugin needed)
 map("n", "<leader>gg", function()
-  vim.cmd("tabnew")
-  vim.fn.jobstart({ "lazygit" }, {
-    term = true,
-    on_exit = function()
-      vim.schedule(function()
-        if vim.api.nvim_buf_is_valid(0) then
-          vim.cmd("bdelete!")
-        end
-      end)
-    end,
-  })
-  vim.cmd("startinsert")
+  require("config.term").run({ "lazygit" }, { tab = true, close = "always" })
 end, { desc = "Lazygit" })

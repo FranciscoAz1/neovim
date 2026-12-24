@@ -4,7 +4,16 @@ return {
     "neovim/nvim-lspconfig",
     event = { "BufReadPre", "BufNewFile" },
     dependencies = {
-      { "mason-org/mason.nvim", opts = { ui = { border = "rounded" } } },
+      {
+        "mason-org/mason.nvim",
+        opts = function()
+          return {
+            ui = { border = "rounded" },
+            -- Several npm installs at once exhaust the memory of a small VM
+            max_concurrent_installers = math.min(4, require("config.machine").jobs()),
+          }
+        end,
+      },
       "mason-org/mason-lspconfig.nvim",
     },
     config = function()
@@ -48,7 +57,9 @@ return {
           map("gr", "<cmd>Telescope lsp_references<CR>", "Goto references")
           map("gI", "<cmd>Telescope lsp_implementations<CR>", "Goto implementation")
           map("gD", vim.lsp.buf.declaration, "Goto declaration")
-          map("K", vim.lsp.buf.hover, "Hover documentation")
+          map("K", function()
+            vim.lsp.buf.hover({ border = "rounded", max_width = 90 })
+          end, "Hover documentation")
           map("<leader>cr", vim.lsp.buf.rename, "Rename symbol")
           map("<leader>ca", vim.lsp.buf.code_action, "Code action")
           map("<leader>cs", "<cmd>Telescope lsp_document_symbols<CR>", "Document symbols")
